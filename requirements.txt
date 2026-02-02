@@ -1,0 +1,10 @@
+pandas
+numpy
+scikit-learn
+catboost
+xgboost
+pyyaml
+matplotlib
+seaborn
+scikit-uplift
+plotly

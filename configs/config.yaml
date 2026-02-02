@@ -1,0 +1,19 @@
+# Data Paths
+data_dir: "data/train"
+test_data_dir: "data/test"
+output_dir: "output"
+
+# Modeling
+random_seed: 42
+model_type: "catboost_t_learner" # Default for pipeline, but notebook compares all.
+
+# Feature Engineering
+ref_date: "2025-10-01" 
+comorbidity_weights:
+  E11.9: 2.0 
+  I10: 1.5   
+  Z71.3: 1.0 
+
+# Optimization
+cost_per_outreach: 15.0 
+clv_base: 100.0 

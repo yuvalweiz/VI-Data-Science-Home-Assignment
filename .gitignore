@@ -1,0 +1,19 @@
+# Data
+data/
+*.csv
+*.pt
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+
+# Environments
+.env
+.venv/
+env/
+
+# Logs
+*.log
+analysis_outputs/
