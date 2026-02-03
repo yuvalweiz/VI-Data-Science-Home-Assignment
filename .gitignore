@@ -3,6 +3,16 @@ data/
 *.csv
 *.pt
 
+# Models
+*.pkl
+models/
+best_nn_model.pt
+
+# Outputs
+output/
+results/
+catboost_info/
+
 # Python
 __pycache__/
 *.pyc

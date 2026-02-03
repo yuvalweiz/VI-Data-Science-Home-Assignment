@@ -297,4 +297,42 @@ class FeatureEngineer:
         risk_sum = df['e11_t2dm'] + df['i10_htn'] + df['z71_counsel']
         df['risk_uplift_proxy'] = risk_sum * df['health_ratio']
 
+        # 6. PHASE 1: Advanced Interaction Features for Uplift
+        # These capture heterogeneous treatment effects
+        
+        # 6a. High-risk disengaged (likely Persuadables)
+        # Members with chronic conditions but low recent engagement
+        df['highrisk_disengaged'] = df['comorbidity_score'] * (df['web_recency'] / 100.0)
+        
+        # 6b. Early adopter signal
+        # New users with high WellCo engagement (responsive to outreach)
+        df['early_adopter'] = df['new_user'] * df['wellco_engagement']
+        
+        # 6c. At-risk dormant
+        # Clinical risk + long time since last activity
+        min_recency_norm = df[['app_recency', 'web_recency', 'claims_recency']].min(axis=1) / 100.0
+        df['atrisk_dormant'] = df['comorbidity_score'] * min_recency_norm
+        
+        # 6d. Engaged chronic (may be Sure Things or Persuadables)
+        # High clinical risk + high engagement
+        df['engaged_chronic'] = df['comorbidity_score'] * df['wellco_engagement']
+        
+        # 6e. Content diversity × clinical cohort
+        # Members with diverse content consumption patterns
+        content_diversity = (df[valid_cats] > 0).astype(int).sum(axis=1)  # Number of different content types
+        df['content_diversity_clinical'] = content_diversity * df['clinical_cohort']
+        
+        # 6f. Recency × intensity interaction
+        # Recent high-intensity users (may not need outreach)
+        activity_intensity = df['app_sessions'] + df['web_total']
+        df['recency_intensity'] = (1.0 / (1.0 + min_recency)) * activity_intensity
+        
+        # 6g. Clinical risk × low app usage (web-only users)
+        # Identifies members who might benefit from app-focused outreach
+        df['clinical_webonly'] = df['comorbidity_score'] * (df['web_total'] / (df['app_sessions'] + 1))
+        
+        # 6h. Tenure × engagement slope (proxy for trend)
+        # Long-tenure members with low engagement may be churning
+        df['tenure_engagement_ratio'] = df['tenure_days'] / (activity_sum + 1)
+
         return df

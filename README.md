@@ -1,80 +1,170 @@
-# WellCo Churn Prediction & Outreach Optimization
+# WellCo Churn Prevention - Risk-Weighted Uplift Modeling
 
 ## Overview
-This repository contains a reproducible pipeline to predict member churn and identify the optimal list of members for outreach.
-The solution uses **Causal Uplift Modeling** (T-Learner) to estimate the *incremental benefit* of outreach, ensuring resources are targeted where they have the most impact (Persuadables) rather than on lost causes or sure things.
+This repository contains an end-to-end solution for WellCo's member churn prevention using **Risk-Weighted Uplift Modeling**. The approach combines baseline churn risk with treatment responsiveness to identify the optimal members for outreach intervention.
 
-## Key Features
-- **Reproducible Pipeline**: Configuration-driven end-to-end execution.
-- **Uplift Modeling**: Uses CatBoost T-Learner to separate treatment effects from baseline risk.
-- **Profit Optimization**: Determines optimal outreach size 'n' based on profit sensitivity curves.
-- **Domain-Specific Features**:
-    - `health_content_ratio`: Engagement with high-value content (Nutrition, Fitness, Medical).
-    - `comorbidity_score`: Weighted index of chronic conditions (Diabetes, Hypertension).
-    - `interaction_risk`: Interaction between clinical risk and digital recency.
+## Key Innovation: Risk-Weighted Uplift
+
+Traditional uplift models predict treatment effect alone. Our approach multiplies **churn risk** by **treatment effect**:
+
+```
+Risk-Weighted Uplift = P(Churn|No Outreach) × [P(Churn|No Outreach) - P(Churn|Outreach)]
+                     = Churn Risk × Treatment Effect
+```
+
+This ensures we target members who are:
+1. **High risk** of churning (need intervention)
+2. **Responsive** to outreach (intervention works)
+
+## Methodology
+
+### 1. Data Processing
+- Merges `web_visits.csv`, `app_usage.csv`, and `claims.csv` into member-level features
+- Extracts domain-specific signals:
+  - **Clinical Risk**: Comorbidity score from ICD-10 codes (E11.9, I10, Z71.3)
+  - **Engagement**: Health content ratio, app recency, session frequency
+  - **Behavioral**: RFM scores, content diversity, interaction patterns
+
+### 2. Model Architecture
+**CatBoost T-Learner** with risk-weighted uplift scoring:
+- **Control Model**: Trained on members without outreach → Predicts baseline churn risk
+- **Treatment Model**: Trained on members with outreach → Predicts churn with intervention
+- **Uplift Score**: Risk-weighted difference prioritizes high-risk, high-response members
+
+### 3. Evaluation Framework
+
+#### K-Fold Stratified Cross-Validation (5-fold)
+- Maintains churn outcome distribution across folds
+- Preserves treatment balance
+- Reports mean ± std of Qini score and ROI metrics
+
+#### ROI-Based Optimization
+**Cost Parameters** (Conservative Estimates):
+- Secretary hourly wage: $15/hour
+- Average call duration: 8 minutes
+- **Cost per outreach: $2.00**
+
+**Member Value**:
+- Monthly subscription: ~$50
+- Average lifetime: 24 months
+- **Customer Lifetime Value (CLV): $1,200**
+
+**Profit Calculation**:
+```
+Profit = (Prevented Churns × $1,200) - (n × $2)
+```
+
+Optimal outreach size 'n' maximizes net profit.
 
 ## Setup & Usage
 
 ### Prerequisites
 ```bash
+conda activate my_env  # Or your environment
 pip install -r requirements.txt
 ```
 
-### Running the Pipeline
-Run the full end-to-end pipeline (Preprocessing -> Training -> Evaluation -> Prediction):
+### Running the Complete Pipeline
+
+#### Step 1: Train and Evaluate with K-Fold CV
 ```bash
-python main.py --config configs/config.yaml
+cd notebooks
+python final_evaluation.py
 ```
 
+**Outputs**:
+- `results/cv_fold_details.csv` - K-fold cross-validation results
+- `results/roi_curve_data.csv` - ROI optimization data
+- `results/roi_optimization.png` - ROI visualization
+- `models/final_catboost_risk_weighted.pkl` - Trained model
+
+#### Step 2: Generate Test Set Predictions
+```bash
+python generate_test_predictions.py
+```
+
+**Outputs**:
+- `results/test_predictions_full.csv` - All test members with scores
+- `results/test_predictions_top_n.csv` - Top N for submission (ranked list)
+
 ### Configuration
-Edit `configs/config.yaml` to adjust parameters:
-- `cost_per_outreach`: Marginal cost of contacting a member.
-- `model_type`: `catboost_t_learner` (default) or `logistic_s_learner` (baseline).
+Edit `configs/config.yaml` to adjust:
+- `random_seed`: Reproducibility
+- Model hyperparameters
+- Feature engineering parameters
 
-## Methodology
+## Results Interpretation
 
-### 1. Data Processing
-We merge `web_visits.csv`, `app_usage.csv`, and `claims.csv` into a member-level feature set.
-Feature extraction focuses on **aggregated behavioral signals** rather than sparse raw events:
-- **Recency**: Days since last digital interaction.
-- **Intensity**: Total app sessions, unique medical conditions.
-- **Intent**: Ratio of health-related page views.
+### Validation Metrics
+- **Qini Score**: Measures uplift model quality (higher = better targeting)
+- **Optimal n**: Outreach size that maximizes profit
+- **ROI %**: Return on investment at optimal n
+- **Prevented Churns**: Expected members saved from churning
 
-### 2. Modeling Strategy
-We employ a **T-Learner** approach:
-- **Model Control**: Trained on members who received NO outreach.
-- **Model Treated**: Trained on members who received outreach.
-- **Uplift Score**: `Prob(Churn | No Outreach) - Prob(Churn | Outreach)`.
-- *Algorithm*: CatBoost Classifier (Robust to categorical features and non-linearities).
+### Output Files
 
-### 3. Advanced Uplift Experiments
-We implemented additional methods to improve ranking quality:
-- **X-Learner**: Meta-learner for heterogeneous treatment effects.
-- **Class Transformation**: Single-model approach optimizing for `P(Z=1)`.
-- **Propensity Weighting**: Inverse probability weighting to correct selection bias.
-*Note: Class Transformation yielded the best Qini score in our experiments.*
-
-### 3. Evaluation
-- **Qini Coefficient**: Measures the area between the uplift curve and the random line.
-- **Profit Sensitivity**: We simulate Net Profit across different outreach costs ($5-$30) to recommend a robust 'n'.
-
-## Results
-- **Deliverables**:
-    - `output/submission.csv`: Ranked list of members by Uplift Score.
-    - `output/profit_sensitivity.png`: Visualization of optimal outreach size.
+**test_predictions_top_n.csv** (Submission File):
+| Column | Description |
+|--------|-------------|
+| `member_id` | Member identifier |
+| `risk_weighted_uplift_score` | Prioritization score (higher = better target) |
+| `rank` | Ranking (1 = highest priority) |
 
 ## Project Structure
 ```
-├── configs/           # Configuration files
-├── data/              # Train/Test datasets
-├── notebooks/         # Exploratory analysis
-├── output/            # Generated artifacts
+├── configs/
+│   └── config.yaml              # Pipeline configuration
+├── data/
+│   ├── train/                   # Training data
+│   └── test/                    # Test data
+├── notebooks/
+│   ├── final_evaluation.py      # K-fold CV + ROI optimization
+│   ├── generate_test_predictions.py  # Test set predictions
+│   └── Modeling.ipynb           # Exploratory analysis
 ├── src/
-│   ├── data_loader.py
-│   ├── preprocessing.py
-│   ├── modeling.py
-│   ├── evaluation.py
-│   └── main.py
+│   ├── data_loader.py           # Data loading utilities
+│   ├── preprocessing.py         # Feature engineering
+│   ├── modeling.py              # Uplift models (risk-weighted)
+│   └── evaluation.py            # ROI calculation, K-fold CV
+├── models/                      # Saved models
+├── results/                     # Output predictions and visualizations
 ├── requirements.txt
 └── README.md
 ```
+
+## Key Features
+
+### Advanced Feature Engineering
+- **Cardiometabolic Risk**: ICD-10 based comorbidity scoring
+- **Content Engagement**: Health vs. non-health content ratio
+- **Behavioral Patterns**: RFM (Recency, Frequency, Monetary) scores
+- **Interaction Terms**: Clinical risk × engagement metrics
+
+### Model Validation
+- 5-fold stratified cross-validation
+- Treatment balance preservation
+- Qini coefficient for uplift quality
+- ROI-based optimal n selection
+
+### Business Impact
+- Realistic cost modeling ($2/call)
+- Conservative CLV estimates ($1,200)
+- Profit-maximizing outreach strategy
+- Expected ROI reporting
+
+## Technical Highlights
+- GPU-accelerated CatBoost training
+- Risk-weighted uplift scoring
+- Stratified K-fold cross-validation
+- Cost-benefit analysis with realistic parameters
+- Reproducible pipeline with configuration management
+
+## Next Steps
+1. Review `results/test_predictions_top_n.csv`
+2. Validate optimal n aligns with business constraints
+3. Create executive presentation
+4. Submit to WellCo
+
+## Contact
+For questions about the methodology or implementation, please refer to the code documentation in `src/` modules.
+

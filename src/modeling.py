@@ -159,6 +159,29 @@ class UpliftModel:
              return self._predict_nn_t_learner(X[self.feature_names])
          elif self.model_type == "nn_embedding_t_learner":
              return self._predict_nn_embedding_t_learner(X)
+    
+    def predict_uplift_risk_weighted(self, X):
+        """
+        Predict risk-weighted uplift score.
+        
+        Formula: risk_weighted_uplift = P(Churn|Control) × [P(Churn|Control) - P(Churn|Treatment)]
+                                      = churn_risk × treatment_effect
+        
+        This prioritizes members who are:
+        1. High risk of churning (need intervention)
+        2. Responsive to outreach (intervention works)
+        
+        Returns:
+            risk_weighted_uplift: Higher scores = better targets for outreach
+        """
+        if self.model_type == "logistic_s_learner":
+            return self._predict_s_learner_risk_weighted(X[self.feature_names])
+        elif self.model_type == "catboost_t_learner":
+            return self._predict_t_learner_risk_weighted(X[self.feature_names])
+        elif self.model_type == "nn_t_learner":
+            return self._predict_nn_t_learner_risk_weighted(X[self.feature_names])
+        elif self.model_type == "nn_embedding_t_learner":
+            return self._predict_nn_embedding_t_learner_risk_weighted(X)
          
     # --- Implementations ---
 
@@ -176,6 +199,14 @@ class UpliftModel:
         X0 = X.copy(); X0['treatment'] = 0
         X1 = X.copy(); X1['treatment'] = 1
         return self.models['main'].predict_proba(X0)[:, 1] - self.models['main'].predict_proba(X1)[:, 1]
+    
+    def _predict_s_learner_risk_weighted(self, X):
+        X0 = X.copy(); X0['treatment'] = 0
+        X1 = X.copy(); X1['treatment'] = 1
+        p0 = self.models['main'].predict_proba(X0)[:, 1]  # Churn risk without treatment
+        p1 = self.models['main'].predict_proba(X1)[:, 1]  # Churn risk with treatment
+        treatment_effect = p0 - p1
+        return p0 * treatment_effect  # Risk-weighted uplift
 
     def _fit_t_learner(self, X, y, treatment):
         logger.info("Training CatBoost T-Learner...")
@@ -189,6 +220,12 @@ class UpliftModel:
         p0 = self.models['control'].predict_proba(X)[:, 1]
         p1 = self.models['treatment'].predict_proba(X)[:, 1]
         return p0 - p1 # Churn reduction = P(Churn|Ctrl) - P(Churn|Trt). Positive is good.
+    
+    def _predict_t_learner_risk_weighted(self, X):
+        p0 = self.models['control'].predict_proba(X)[:, 1]  # Churn risk without treatment
+        p1 = self.models['treatment'].predict_proba(X)[:, 1]  # Churn risk with treatment
+        treatment_effect = p0 - p1
+        return p0 * treatment_effect  # Risk-weighted uplift
 
     def _fit_nn_t_learner(self, X, y, treatment):
         logger.info("Training Neural Network T-Learner (Simple MLP)...")
@@ -234,6 +271,19 @@ class UpliftModel:
             p0 = self.models['control'](X_t).numpy().flatten()
             p1 = self.models['treatment'](X_t).numpy().flatten()
         return p0 - p1
+    
+    def _predict_nn_t_learner_risk_weighted(self, X):
+        X_scaled = self.scaler.transform(X)
+        X_t = torch.FloatTensor(X_scaled)
+        
+        self.models['control'].eval()
+        self.models['treatment'].eval()
+        
+        with torch.no_grad():
+            p0 = self.models['control'](X_t).numpy().flatten()
+            p1 = self.models['treatment'](X_t).numpy().flatten()
+        treatment_effect = p0 - p1
+        return p0 * treatment_effect  # Risk-weighted uplift
 
     def _fit_nn_embedding_t_learner(self, X, y, treatment):
         logger.info("Training Neural Network T-Learner with User Embeddings...")
@@ -326,6 +376,35 @@ class UpliftModel:
         p1 = np.concatenate(p1_list)
         
         return p0 - p1
+    
+    def _predict_nn_embedding_t_learner_risk_weighted(self, X):
+        # Prepare Data
+        X_dense = X[self.feature_names]
+        X_scaled = self.scaler.transform(X_dense)
+        X_dense_t = [torch.FloatTensor(r) for r in X_scaled]
+        
+        X_text_indices = self.tokenizer.transform(X[self.text_col])
+        
+        dataset = list(zip(X_dense_t, X_text_indices))
+        collate_fn = self.tokenizer.get_collate_fn()
+        loader = DataLoader(dataset, batch_size=256, shuffle=False, collate_fn=collate_fn)
+        
+        self.models['control'].eval()
+        self.models['treatment'].eval()
+        
+        p0_list = []
+        p1_list = []
+        
+        with torch.no_grad():
+            for b_dense, b_text in loader:
+                p0_list.append(self.models['control'](b_dense, b_text).numpy().flatten())
+                p1_list.append(self.models['treatment'](b_dense, b_text).numpy().flatten())
+                
+        p0 = np.concatenate(p0_list)
+        p1 = np.concatenate(p1_list)
+        treatment_effect = p0 - p1
+        
+        return p0 * treatment_effect  # Risk-weighted uplift
 
     def save(self, path):
         with open(path, 'wb') as f:
